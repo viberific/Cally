@@ -2,31 +2,47 @@ manifestVersion: 1
 id: viberific-cally
 category: utilities
 name: Cally
-version: "1.0.0"
-tagline: A family wall calendar for your home
+version: "1.1.0"
+tagline: A family wall calendar, recipe box and meal planner
+icon: https://raw.githubusercontent.com/viberific/Cally/HEAD/viberific-cally/icon.png
 description: >-
-  Cally is a touch-friendly family calendar made for a wall-mounted screen.
-  Color-coded family members, day/week/month/schedule views, repeating events,
-  chore charts with star rewards, a weekly meal planner, shared lists, and a
-  photo-frame slideshow when nobody is using it.
+  Cally is a touch-friendly family hub made for a screen on the wall: a big
+  clock, color-coded family calendar (day, week, month and schedule views),
+  chore charts with star rewards, a weekly meal planner, a shared recipe box
+  and shopping lists, and a photo-frame slideshow when nobody is using it.
+
+
+  Recipes can be imported from most recipe websites (or pasted in), scaled up
+  or down, added to the meal plan, and their ingredients sent to the grocery
+  list in one tap. Cook mode shows one big step at a time with built-in timers.
 
 
   Everything is stored on your Umbrel and shared live between every screen in
   the house: a Raspberry Pi display on the wall, phones, tablets and laptops.
+  Cally keeps itself up to date from GitHub automatically.
 
 
   Note: Cally has no login of its own, so anyone on your home network can open
   and edit it. This is what lets a wall display connect without signing in.
 developer: viberific
-website: https://github.com/viberific/cally
+website: https://github.com/viberific/Cally
 dependencies: []
-repo: https://github.com/viberific/cally
-support: https://github.com/viberific/cally/issues
+repo: https://github.com/viberific/Cally
+support: https://github.com/viberific/Cally/issues
 port: 3838
-gallery: []
+gallery:
+  - https://raw.githubusercontent.com/viberific/Cally/HEAD/viberific-cally/gallery/1.jpg
+  - https://raw.githubusercontent.com/viberific/Cally/HEAD/viberific-cally/gallery/2.jpg
+  - https://raw.githubusercontent.com/viberific/Cally/HEAD/viberific-cally/gallery/3.jpg
+  - https://raw.githubusercontent.com/viberific/Cally/HEAD/viberific-cally/gallery/4.jpg
+  - https://raw.githubusercontent.com/viberific/Cally/HEAD/viberific-cally/gallery/5.jpg
 path: ""
 defaultUsername: ""
 defaultPassword: ""
-releaseNotes: ""
+releaseNotes: >-
+  New in 1.1: a shared recipe box with web import, cook mode with timers,
+  meal-plan and grocery-list integration; a first-run setup for your own
+  family (no more placeholder data); automatic updates from GitHub with
+  self-reloading screens; and an app icon.
 submitter: viberific
-submission: https://github.com/viberific/cally
+submission: https://github.com/viberific/Cally

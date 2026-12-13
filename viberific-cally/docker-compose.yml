@@ -15,5 +15,8 @@ services:
     environment:
       PORT: 3000
       DATA_DIR: /data
+      # Pull new code from GitHub automatically (checked every 5 minutes).
+      AUTO_UPDATE: "true"
+      UPDATE_REPO: viberific/Cally
     volumes:
       - ${APP_DATA_DIR}/data:/data

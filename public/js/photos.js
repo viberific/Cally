@@ -22,6 +22,7 @@
   async function ok(r) { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r; }
 
   const Photos = {
+    shrink,
     async add(files) {
       let n = 0;
       for (const f of files) {

@@ -26,10 +26,15 @@ its changes when the server is back.
   yearly), with "delete this day only" for repeating events
 - **Chore charts** with progress rings, star rewards and weekly star totals
 - **Meal planner** (breakfast / lunch / dinner / snack); tonight's dinner also shows on the week view
+- **Recipe box**: import recipes from most recipe websites (or paste the text), add photos, tags and
+  favorites, scale servings up or down, put a recipe on the meal plan, and send its ingredients
+  (or the whole week's) to the grocery list. **Cook mode** shows one big step at a time, with tap-to-start timers.
 - **Shared lists**: groceries, to-dos, packing…
 - **Photo frame**: after a period of inactivity the screen becomes a slideshow of your photos with the
   time and the next event; dims at night; tap to wake. Photos are stored on the Umbrel.
 - Per-screen preferences (which view, who's filtered, photo-frame timeout) stay on each device
+- **First-run setup**: add your family and preferences. Sample data is optional ("Explore with sample data").
+- **Updates itself from GitHub**; every screen reloads on its own to pick up the new version
 - Light and dark themes, JSON backup export/import
 
 ---
@@ -43,7 +48,8 @@ Cally is packaged as an Umbrel **Community App Store** (this repository).
 3. Open the **Viberific** store and install **Cally**.
 4. Open it at **http://umbrel.local:3838** (or `http://<umbrel-ip>:3838`).
 
-On first launch Cally loads a demo family; rename or replace them in **Settings → Family**.
+On first launch Cally walks you through adding your family. (If you installed an earlier version, which
+created a sample family automatically, you'll see a banner offering to clear it and set up your own.)
 
 Data is stored in `~/umbrel/app-data/viberific-cally/data/` on the Umbrel (`state.json` plus a
 `photos/` folder), so it's included in anything that backs up your Umbrel's app data.
@@ -52,19 +58,40 @@ Data is stored in `~/umbrel/app-data/viberific-cally/data/` on the Umbrel (`stat
 > can open it unattended. Anyone on your home network can view and edit the calendar. Don't expose
 > port 3838 to the internet.
 
-### The Docker image
+### Updates
 
-The Umbrel app runs `ghcr.io/viberific/cally:latest`, which GitHub Actions builds for both
-`amd64` (Umbrel Home, x86 PCs) and `arm64` (Umbrel on a Raspberry Pi) on every push
-(`.github/workflows/docker.yml`).
+**Cally updates itself.** Inside the container, a small supervisor (`server/supervisor.js`) checks
+the repository on GitHub every 5 minutes. When there's a new commit on the default branch it:
 
-The package is public, so Umbrel pulls it without credentials. If an install ever fails with
-"pull access denied", check GitHub → **Packages → cally → Package settings → visibility**.
+1. downloads that commit's code into the app's data folder,
+2. checks it (required files present, no JavaScript syntax errors),
+3. restarts the server on the new code, and every screen, the wall display included, reloads by itself
+   (screens wait until nobody is in the middle of editing something).
 
-**Shipping an update:** push your changes, wait for the Actions build to finish, then bump
-`version:` in `viberific-cally/umbrel-app.yml` (e.g. `"1.0.1"`) and push that too. Umbrel will offer
-the update in the App Store, which pulls the new image and keeps your data.
+If the new version crashes on startup, Cally goes back to the version built into the image and skips
+that commit; **Settings → Updates** shows what happened. Settings also has a switch to pause automatic
+updates and a "Check for updates now" button.
+
+So: **push to GitHub → within ~5 minutes the wall display is running it.**
+
+What this doesn't cover: changes to `Dockerfile` or `server/supervisor.js` need a new Docker image.
+GitHub Actions builds one on every push (`ghcr.io/viberific/cally`, amd64 + arm64). To roll it out, bump
+`version:` in `viberific-cally/umbrel-app.yml` and push; Umbrel then offers the update in its App Store.
 (Don't uninstall/reinstall to update: uninstalling an Umbrel app deletes its data.)
+
+Settings for the updater (in `viberific-cally/docker-compose.yml`): `AUTO_UPDATE` (`"false"` turns it
+off), `UPDATE_REPO` (default `viberific/Cally`), `UPDATE_BRANCH` (default: the repo's default branch),
+`UPDATE_INTERVAL_SECONDS` (default 300).
+
+> Anyone who can push to the repository can change the code running on your Umbrel. That's the point,
+> but keep push access to people you trust.
+
+### Recipe import
+
+Paste a link and Cally reads the recipe data that most recipe sites publish for search engines
+(schema.org). The request comes from your Umbrel and identifies itself as Cally. Some big recipe sites
+block automated requests; for those, copy the recipe from your browser and use **Paste recipe text**:
+Cally sorts it into ingredients and steps, and you review before saving.
 
 ## 2. Set up the Raspberry Pi wall display
 
@@ -95,6 +122,7 @@ No dependencies, no build step. Needs Node 18+.
 
 ```sh
 npm start                 # http://localhost:3000, data in ./data
+npm run start:supervised  # same, plus the GitHub auto-updater
 PORT=8080 DATA_DIR=/tmp/cally npm start
 ```
 
@@ -108,13 +136,16 @@ docker run -p 3838:3000 -v "$PWD/data:/data" cally
 ### Layout
 
 ```
+server/supervisor.js        runs the server, auto-updates from GitHub, rolls back bad versions
 server/server.js            HTTP server: static files + JSON API + live updates
+server/recipe-import.js     reads schema.org recipe data from web pages
 public/                     the web app (index.html, styles.css, js/)
   js/store.js               data model, recurrence rules, local cache, server sync
   js/photos.js              photo upload/list (server)
+  js/recipes.js             recipe box, import/paste, scaling, cook mode
   js/app.js                 views, editors, photo frame, idle timer
 Dockerfile                  container image
-viberific-cally/            Umbrel app (umbrel-app.yml, docker-compose.yml)
+viberific-cally/            Umbrel app (umbrel-app.yml, docker-compose.yml, icon, gallery)
 umbrel-app-store.yml        makes this repo an Umbrel Community App Store
 pi/setup-kiosk.sh           Raspberry Pi kiosk installer
 ```
@@ -128,4 +159,9 @@ pi/setup-kiosk.sh           Raspberry Pi kiosk installer
 | GET | `/api/events` | Server-Sent Events: `state`, `photos` |
 | GET/POST/DELETE | `/api/photos` | list / upload a JPEG / delete all |
 | GET/DELETE | `/api/photos/:id` | fetch / delete one photo |
+| POST | `/api/images` | upload a recipe image (JPEG/PNG/WebP/GIF/AVIF) → `{ id }` |
+| GET/DELETE | `/api/images/:id` | fetch / delete a recipe image |
+| POST | `/api/recipes/import` | body `{ url }` → parsed recipe (+ `imageId`) |
+| GET | `/api/version` | running version and updater status |
+| POST | `/api/update/check` | ask the updater to check GitHub now |
 | GET | `/api/health` | health check |

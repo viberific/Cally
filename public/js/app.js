@@ -74,19 +74,28 @@
   });
 
   /* ---------- tabs ---------- */
-  $$('.tab').forEach((t) => t.addEventListener('click', () => {
-    ui.tab = t.dataset.tab;
-    $$('.tab').forEach((x) => x.classList.toggle('active', x === t));
+  function goTab(tab) {
+    ui.tab = tab;
+    $$('.tab').forEach((x) => x.classList.toggle('active', x.dataset.tab === tab));
     render();
+  }
+  $$('.tab').forEach((t) => t.addEventListener('click', () => {
+    // Tapping "Recipes" while already there goes back to the recipe list.
+    if (t.dataset.tab === 'recipes' && ui.tab === 'recipes') Recipes.reset();
+    goTab(t.dataset.tab);
   }));
 
   function render() {
-    main.dataset.tab = ui.tab;
+    main.dataset.screen = ui.tab;
+    main.onclick = null;
     $('#member-filter').classList.toggle('hidden', ui.tab !== 'calendar');
+    renderBanner();
     if (ui.tab === 'calendar') renderCalendar();
     else if (ui.tab === 'chores') renderChores();
     else if (ui.tab === 'meals') renderMeals();
+    else if (ui.tab === 'recipes') Recipes.render(main);
     else if (ui.tab === 'lists') renderLists();
+    main.scrollTop = 0;
   }
 
   /* =====================================================
@@ -159,6 +168,7 @@
       const d = D.addDays(start, i), key = D.key(d);
       const evs = Store.eventsOn(key);
       const meal = S.meals[key] && S.meals[key].dinner;
+      const mealRef = mealRecipe(key, 'dinner');
       html += `
         <section class="week-col ${key === todayKey ? 'is-today' : ''} ${key < todayKey ? 'is-past' : ''}" data-day="${key}">
           <header class="col-head" data-goto="${key}">
@@ -168,7 +178,7 @@
           <div class="col-events">
             ${evs.map((ev) => eventCard(ev, key)).join('') || '<div class="empty-col">Free</div>'}
           </div>
-          ${meal ? `<div class="col-meal" data-meal="${key}">🍽 ${esc(meal)}</div>` : ''}
+          ${meal ? `<div class="col-meal" ${mealRef ? `data-open-recipe="${mealRef.id}"` : `data-meal="${key}"`}>${mealRef ? '📖' : '🍽'} ${esc(meal)}</div>` : ''}
         </section>`;
     }
     body.innerHTML = html;
@@ -255,7 +265,10 @@
       <aside class="day-side">
         <h3>Meals</h3>
         <div class="day-meals" data-meal="${key}">
-          ${['breakfast', 'lunch', 'dinner'].map((m) => `<div><span class="muted">${m[0].toUpperCase() + m.slice(1)}</span><b>${esc(meals[m] || '—')}</b></div>`).join('')}
+          ${['breakfast', 'lunch', 'dinner'].map((m) => {
+            const rr = mealRecipe(key, m);
+            return `<div ${rr ? `data-open-recipe="${rr.id}" class="linked"` : ''}><span class="muted">${m[0].toUpperCase() + m.slice(1)}</span><b>${rr ? '📖 ' : ''}${esc(meals[m] || '—')}</b></div>`;
+          }).join('')}
         </div>
         <h3>Chores</h3>
         ${S.members.map((m) => {
@@ -392,6 +405,74 @@
   const MEALS = ['breakfast', 'lunch', 'dinner', 'snack'];
   const cap = (s) => s[0].toUpperCase() + s.slice(1);
 
+  /* Recipe linked to a meal slot, if any (and it still exists). */
+  function mealRecipe(key, slot) {
+    const m = S.meals[key];
+    const id = m && m.refs && m.refs[slot];
+    return id ? Recipes.byId(id) || null : null;
+  }
+
+  function setMeal(key, slot, recipe) {
+    const m = S.meals[key] || {};
+    m[slot] = recipe.title;
+    m.refs = { ...(m.refs || {}), [slot]: recipe.id };
+    S.meals[key] = m;
+    Store.save();
+  }
+
+  /* ---------- grocery list helpers ---------- */
+  function groceryList(create) {
+    let l = S.lists.find((x) => /grocer|shopping/i.test(x.name));
+    if (!l && create) { l = { id: Store.uid(), name: 'Groceries', items: [] }; S.lists.unshift(l); }
+    return l;
+  }
+  const groceryListName = () => (groceryList(false) || { name: 'Groceries' }).name;
+  function addToGroceries(lines) {
+    const l = groceryList(true);
+    const have = new Set(l.items.filter((i) => !i.done).map((i) => i.text.trim().toLowerCase()));
+    const add = [];
+    for (const t of lines.map((x) => x.trim()).filter(Boolean)) {
+      if (have.has(t.toLowerCase())) continue;
+      have.add(t.toLowerCase());
+      add.push({ id: Store.uid(), text: t, done: false });
+    }
+    l.items.unshift(...add);
+    if (add.length) Store.save();
+    return add.length;
+  }
+  function openGroceryPicker(items, subtitle) {
+    if (!items.length) { toast('Nothing to add'); return; }
+    openModal(`
+      <form class="sheet" id="groc-form">
+        <div class="sheet-head">
+          <button type="button" class="pill" data-close>Cancel</button>
+          <h2>Add to ${esc(groceryListName())}</h2>
+          <button type="submit" class="pill primary">Add</button>
+        </div>
+        <p class="muted small">${esc(subtitle || 'Untick anything you already have.')}</p>
+        <ul class="pick-list">
+          ${items.map((it, i) => `<li><label><input type="checkbox" value="${i}" checked><span>${esc(it.text)}${it.from ? `<small class="muted"> · ${esc(it.from)}</small>` : ''}</span></label></li>`).join('')}
+        </ul>
+      </form>`, (el) => {
+      $('#groc-form', el).addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        const n = addToGroceries($$('input:checked', el).map((c) => items[Number(c.value)].text));
+        closeModal();
+        toast(n ? `Added ${n} item${n === 1 ? '' : 's'} to ${groceryListName()}` : 'Those are already on the list');
+        if (ui.tab === 'lists') renderLists();
+      });
+    });
+  }
+
+  function weekRecipes(start) {
+    const out = [];
+    for (let i = 0; i < 7; i++) {
+      const key = D.key(D.addDays(start, i));
+      for (const slot of MEALS) { const r = mealRecipe(key, slot); if (r && !out.includes(r)) out.push(r); }
+    }
+    return out;
+  }
+
   function renderMeals() {
     const start = D.startOfWeek(ui.cursor, S.settings.weekStart);
     const todayKey = D.todayKey();
@@ -402,7 +483,16 @@
       rows += `
         <div class="meal-row ${key === todayKey ? 'is-today' : ''}" data-meal="${key}">
           <div class="meal-day"><span class="dow">${D.DAYS_SHORT[d.getDay()]}</span><span class="num">${d.getDate()}</span></div>
-          ${MEALS.map((k) => `<div class="meal-cell ${m[k] ? '' : 'empty'}" data-meal="${key}" data-slot="${k}">${esc(m[k] || '+')}</div>`).join('')}
+          ${MEALS.map((k) => {
+            const r = mealRecipe(key, k);
+            if (r) {
+              const thumb = r.imageId ? `style="background-image:url('api/images/${encodeURIComponent(r.imageId)}')"` : `style="--c:${Recipes.tint(r)}"`;
+              return `<div class="meal-cell linked" data-meal="${key}" data-slot="${k}">
+                <button class="meal-thumb ${r.imageId ? '' : 'noimg'}" ${thumb} data-open-recipe="${r.id}" aria-label="Open recipe">${r.imageId ? '' : esc(r.title.trim()[0] || '?')}</button>
+                <span>${esc(m[k])}</span></div>`;
+            }
+            return `<div class="meal-cell ${m[k] ? '' : 'empty'}" data-meal="${key}" data-slot="${k}">${esc(m[k] || '+')}</div>`;
+          }).join('')}
         </div>`;
     }
     const e = D.addDays(start, 6);
@@ -413,7 +503,10 @@
           <button class="icon-btn" data-act="meal-next" aria-label="Next week">›</button>
           <h1 class="cal-title">Meal plan <span class="muted">${D.MONTHS[start.getMonth()].slice(0, 3)} ${start.getDate()} – ${D.MONTHS[e.getMonth()].slice(0, 3)} ${e.getDate()}</span></h1>
         </div>
-        <div class="nav-group"><button class="pill" data-act="meal-today">This week</button></div>
+        <div class="nav-group">
+          ${weekRecipes(start).length ? '<button class="pill" data-act="meal-groceries">🛒 Add ingredients to groceries</button>' : ''}
+          <button class="pill" data-act="meal-today">This week</button>
+        </div>
       </div>
       <div class="meal-grid">
         <div class="meal-row head"><div></div>${MEALS.map((k) => `<div>${cap(k)}</div>`).join('')}</div>
@@ -478,6 +571,13 @@
       if (a === 'chore-today') { ui.choreDay = D.todayKey(); return renderChores(); }
       if (a === 'meal-prev' || a === 'meal-next') { ui.cursor = D.addDays(ui.cursor, a === 'meal-prev' ? -7 : 7); return renderMeals(); }
       if (a === 'meal-today') { ui.cursor = D.today(); return renderMeals(); }
+      if (a === 'meal-groceries') {
+        const items = [];
+        for (const r of weekRecipes(D.startOfWeek(ui.cursor, S.settings.weekStart))) {
+          for (const ing of r.ingredients) items.push({ text: ing, from: r.title });
+        }
+        return openGroceryPicker(items, "Ingredients for this week's planned recipes. Untick anything you already have.");
+      }
       if (a === 'new-list') return openTextPrompt('New list', '', 'List name', (name) => {
         const l = { id: Store.uid(), name, items: [] }; S.lists.push(l); ui.listId = l.id; Store.save(); renderLists();
       });
@@ -508,6 +608,9 @@
       }
       return renderChores();
     }
+
+    const openRecipe = t.closest('[data-open-recipe]');
+    if (openRecipe) return Recipes.open(openRecipe.dataset.openRecipe);
 
     const meal = t.closest('[data-meal]');
     if (meal) return openMealModal(meal.dataset.meal, meal.dataset.slot);
@@ -555,6 +658,7 @@
     if (ui.tab === 'calendar') openEventModal(null, D.key(L.view === 'day' ? ui.cursor : (D.key(ui.cursor) < D.todayKey() ? ui.cursor : D.today())));
     else if (ui.tab === 'chores') openChoreModal(null);
     else if (ui.tab === 'meals') openMealModal(D.todayKey(), 'dinner');
+    else if (ui.tab === 'recipes') Recipes.add();
     else if (ui.tab === 'lists') { if (curList()) $('#new-item').focus(); else openTextPrompt('New list', '', 'List name', (name) => { const l = { id: Store.uid(), name, items: [] }; S.lists.push(l); ui.listId = l.id; Store.save(); renderLists(); }); }
   });
 
@@ -729,14 +833,20 @@
           <h2>${D.longDate(d)}</h2>
           <button type="submit" class="pill primary">Save</button>
         </div>
-        ${MEALS.map((k) => `<label class="field">${cap(k)}<input name="${k}" value="${esc(m[k] || '')}" placeholder="—" autocomplete="off"></label>`).join('')}
+        ${MEALS.map((k) => `<label class="field">${cap(k)}<input name="${k}" list="recipe-titles" value="${esc(m[k] || '')}" placeholder="—" autocomplete="off"></label>`).join('')}
+        <datalist id="recipe-titles">${S.recipes.map((r) => `<option value="${esc(r.title)}">`).join('')}</datalist>
+        ${S.recipes.length ? '<p class="muted small">Start typing to pick one of your recipes. Picked recipes open straight from the meal plan.</p>' : ''}
       </form>`, (el) => {
       const form = $('#meal-form', el);
       setTimeout(() => form[focus || 'dinner'].focus(), 200);
       form.addEventListener('submit', (sub) => {
         sub.preventDefault();
-        const out = {};
-        MEALS.forEach((k) => { out[k] = form[k].value.trim(); });
+        const out = { refs: {} };
+        MEALS.forEach((k) => {
+          out[k] = form[k].value.trim();
+          const r = out[k] && S.recipes.find((x) => x.title.trim().toLowerCase() === out[k].toLowerCase());
+          if (r) { out.refs[k] = r.id; out[k] = r.title; }
+        });
         if (MEALS.some((k) => out[k])) S.meals[key] = out; else delete S.meals[key];
         Store.save(); closeModal(); render();
       });
@@ -820,14 +930,19 @@
         </div>
         ${urls.length ? '<button class="pill danger" id="clear-photos">Remove all photos</button>' : ''}
 
+        <h3>Updates</h3>
+        <div id="upd" class="upd muted">Checking…</div>
+
         <h3>Data</h3>
-        <p class="muted">Everything is stored on your Cally server and shared by every screen. Backups are a plain JSON file.</p>
+        <p class="muted">Everything is stored on your Umbrel and shared by every screen. Backups are a plain JSON file.</p>
         <div class="nav-group wrap">
           <button class="pill" id="export">Export backup</button>
           <label class="pill">Import backup<input type="file" id="import" accept="application/json" hidden></label>
-          <button class="pill danger" id="reset">Reset to demo data</button>
+          <button class="pill" id="sample">Load sample data</button>
+          <button class="pill danger" id="fresh">Erase everything</button>
         </div>
       </div>`, (el) => {
+      fillUpdates(el);
       const rerender = () => { renderFilter(); render(); };
       const reopen = () => { if (!root.classList.contains('hidden')) openSettings(); };
 
@@ -889,12 +1004,53 @@
           Store.replace(data); closeModal(); rerender(); toast('Backup restored');
         } catch (err) { toast('That file is not a Cally backup'); }
       });
-      $('#reset', el).addEventListener('click', () => confirmBox('Replace everything with demo data?', 'Reset', () => {
-        Store.reset(); ui.listId = S.lists[0] && S.lists[0].id; rerender(); toast('Demo data restored');
+      $('#sample', el).addEventListener('click', () => confirmBox('Replace everything with sample data? Export a backup first if you want to keep your own.', 'Load sample data', () => {
+        Store.loadSample(); ui.listId = S.lists[0] && S.lists[0].id; Recipes.reset(); rerender(); toast('Sample data loaded');
+      }));
+      $('#fresh', el).addEventListener('click', () => confirmBox('Erase all events, chores, meals, recipes and lists on every screen? This cannot be undone.', 'Erase everything', () => {
+        Store.startFresh(); ui.listId = S.lists[0] && S.lists[0].id; Recipes.reset(); rerender(); openSetup();
       }));
     });
   }
   $('#btn-settings').addEventListener('click', openSettings);
+
+  function ago(iso) {
+    const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+    if (s < 60) return 'just now';
+    if (s < 3600) return `${Math.round(s / 60)} min ago`;
+    if (s < 86400) return `${Math.round(s / 3600)} hr ago`;
+    return `${Math.round(s / 86400)} day${s < 172800 ? '' : 's'} ago`;
+  }
+  const shortSha = (v) => (/^[0-9a-f]{40}$/.test(v || '') ? v.slice(0, 7) : v);
+
+  async function fillUpdates(el) {
+    const box = $('#upd', el);
+    if (!box) return;
+    let v;
+    try { v = await (await fetch('api/version', { cache: 'no-store' })).json(); }
+    catch { box.textContent = "Can't reach the Cally server right now."; return; }
+    const u = v.update;
+    if (!v.supervised || !u) {
+      box.innerHTML = `Version <b>${esc(shortSha(v.appVersion))}</b>. Automatic updates run when Cally is installed on Umbrel.`;
+      return;
+    }
+    box.innerHTML = `
+      <div>Running <b>${esc(shortSha(u.current))}</b>${u.current === u.bundled ? ' (built into the app image)' : ''}${u.lastUpdate ? `, updated ${ago(u.lastUpdate)}` : ''}.</div>
+      <label class="toggle"><input type="checkbox" id="s-auto" ${S.settings.autoUpdate !== false ? 'checked' : ''} ${u.enabled ? '' : 'disabled'}><span></span> Update automatically from GitHub</label>
+      <div class="small">${u.enabled ? `Checks github.com/${esc(u.repo)} every few minutes. Screens reload by themselves after an update.` : 'Turned off on the server (AUTO_UPDATE=false).'}
+        ${u.lastCheck ? ` Last checked ${ago(u.lastCheck)}.` : ''}</div>
+      ${u.latest && u.latest !== u.current ? `<div class="small">Newest on GitHub: <b>${esc(shortSha(u.latest))}</b> ${esc(u.latestMessage || '')}</div>` : ''}
+      ${u.lastError ? `<div class="form-error">${esc(u.lastError)}</div>` : ''}
+      ${u.enabled ? '<button class="pill" id="upd-check">Check for updates now</button>' : ''}`;
+    const auto = $('#s-auto', box);
+    if (auto) auto.addEventListener('change', () => { S.settings.autoUpdate = auto.checked; Store.save(); });
+    const btn = $('#upd-check', box);
+    if (btn) btn.addEventListener('click', async () => {
+      btn.disabled = true; btn.textContent = 'Checking…';
+      try { await fetch('api/update/check', { method: 'POST' }); } catch { /* server restarting */ }
+      setTimeout(() => { if ($('#upd', el)) fillUpdates(el); }, 5000);
+    });
+  }
 
   /* =====================================================
      PHOTO FRAME (screensaver)
@@ -968,7 +1124,7 @@
     clearTimeout(idleTimer);
     if (!L.idleMinutes) return;
     idleTimer = setTimeout(() => {
-      if (root.classList.contains('hidden')) startFrame(); else resetIdle();
+      if (root.classList.contains('hidden') && !Recipes.isCooking() && !$('#setup')) startFrame(); else resetIdle();
     }, L.idleMinutes * 60000);
   }
   ['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach((ev) => document.addEventListener(ev, () => {
@@ -1010,11 +1166,170 @@
     renderFilter();
     render();
   }
-  new MutationObserver(() => { if (pendingRemote && root.classList.contains('hidden')) refreshFromRemote(); })
-    .observe(root, { attributes: true, attributeFilter: ['class'] });
+  function afterOverlay() {
+    if (pendingRemote && root.classList.contains('hidden')) refreshFromRemote();
+    maybeReload();
+  }
+  new MutationObserver(afterOverlay).observe(root, { attributes: true, attributeFilter: ['class'] });
+
+  /* When Cally itself is updated on the server, every screen reloads to pick it up. */
+  let reloadPending = false;
+  function maybeReload() {
+    if (!reloadPending) return;
+    if (!root.classList.contains('hidden') || Recipes.isCooking() || $('#setup')) return; // wait until they're done
+    const a = document.activeElement;
+    if (a && a.tagName === 'INPUT' && a.value) return;
+    try { sessionStorage.setItem('cally.updated', '1'); } catch { /* ignore */ }
+    location.reload();
+  }
+  setInterval(maybeReload, 10000);
+
+  /* =====================================================
+     First run, sample data, connecting
+     ===================================================== */
+  function renderBanner() {
+    const b = $('#banner');
+    const show = Store.isReady() && Store.isSample() && !ui.hideSample && !$('#setup');
+    b.innerHTML = show ? `
+      <div class="banner">
+        <span>👋 You're looking at <b>sample data</b>. Ready to add your own family?</span>
+        <button class="pill primary" data-banner="setup">Set up my family</button>
+        <button class="icon-btn small" data-banner="hide" aria-label="Hide for now">×</button>
+      </div>` : '';
+  }
+  $('#banner').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-banner]');
+    if (!b) return;
+    if (b.dataset.banner === 'hide') { ui.hideSample = true; return renderBanner(); }
+    confirmBox('Clear the sample events, chores, meals, recipes and lists, and set up your own family?', 'Clear & set up', () => {
+      Store.startFresh(); ui.listId = S.lists[0] && S.lists[0].id; Recipes.reset(); renderFilter(); render(); openSetup();
+    });
+  });
+
+  function openSetup() {
+    if ($('#setup')) return;
+    const people = [];
+    const prefs = { weekStart: S.settings.weekStart, use24h: S.settings.use24h };
+    let step = 1;
+    const el = document.createElement('div');
+    el.id = 'setup';
+    el.className = 'setup';
+    document.body.appendChild(el);
+    renderBanner();
+
+    const close = () => { el.remove(); renderFilter(); render(); maybeReload(); };
+    const draw = () => {
+      const dots = `<div class="setup-dots">${[1, 2, 3].map((n) => `<i class="${n === step ? 'on' : ''}"></i>`).join('')}</div>`;
+      if (step === 1) {
+        el.innerHTML = `<div class="setup-card center">
+          <img src="icon.svg" class="setup-logo" alt="">
+          <h1>Welcome to Cally</h1>
+          <p class="muted">Your family's calendar, chores, meals and recipes, kept on your Umbrel and shared by every screen in the house.</p>
+          <div class="setup-actions col">
+            <button class="pill primary big" data-s="next">Set up my family</button>
+            <button class="pill big" data-s="sample">Explore with sample data first</button>
+          </div>${dots}</div>`;
+      } else if (step === 2) {
+        el.innerHTML = `<div class="setup-card">
+          <h1>Who's in your family?</h1>
+          <p class="muted">Everyone gets their own color on the calendar and their own chore chart.</p>
+          <form class="add-item" id="setup-add">
+            <input id="setup-name" placeholder="Name, e.g. Sam" autocomplete="off" maxlength="24" enterkeyhint="done">
+            <button class="pill primary" type="submit">Add</button>
+          </form>
+          <div class="setup-people">
+            ${people.map((m, i) => `<div class="member-edit">${avatar(m)}<b class="grow">${esc(m.name)}</b>
+              <div class="swatches">${Store.PALETTE.map((c) => `<button class="swatch ${c === m.color ? 'on' : ''}" style="--c:${c}" data-scolor="${i}|${c}" aria-label="Color"></button>`).join('')}</div>
+              <button class="icon-btn small" data-sremove="${i}" aria-label="Remove">×</button></div>`).join('') || '<p class="muted center">Add at least one person to continue.</p>'}
+          </div>
+          <div class="setup-actions">
+            <button class="pill" data-s="back">Back</button>
+            <button class="pill primary" data-s="next" ${people.length ? '' : 'disabled'}>Next</button>
+          </div>${dots}</div>`;
+        setTimeout(() => { const i = $('#setup-name'); if (i) i.focus(); }, 50);
+      } else {
+        el.innerHTML = `<div class="setup-card">
+          <h1>A couple of preferences</h1>
+          <label class="field">Week starts on</label>
+          <div class="segmented big">
+            <button class="${prefs.weekStart === 0 ? 'on' : ''}" data-pref="weekStart|0">Sunday</button>
+            <button class="${prefs.weekStart === 1 ? 'on' : ''}" data-pref="weekStart|1">Monday</button>
+          </div>
+          <label class="field">Clock</label>
+          <div class="segmented big">
+            <button class="${!prefs.use24h ? 'on' : ''}" data-pref="use24h|0">12-hour (3:30 pm)</button>
+            <button class="${prefs.use24h ? 'on' : ''}" data-pref="use24h|1">24-hour (15:30)</button>
+          </div>
+          <div class="setup-actions">
+            <button class="pill" data-s="back">Back</button>
+            <button class="pill primary" data-s="finish">Start using Cally</button>
+          </div>${dots}</div>`;
+      }
+    };
+    el.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const inp = $('#setup-name');
+      const name = inp.value.trim();
+      if (!name) return;
+      const used = people.map((m) => m.color);
+      people.push({ id: Store.uid(), name, color: Store.PALETTE.find((c) => !used.includes(c)) || Store.PALETTE[people.length % Store.PALETTE.length] });
+      draw();
+    });
+    el.addEventListener('click', (e) => {
+      const t = e.target;
+      const col = t.closest('[data-scolor]');
+      if (col) { const [i, c] = col.dataset.scolor.split('|'); people[Number(i)].color = c; return draw(); }
+      const rm = t.closest('[data-sremove]');
+      if (rm) { people.splice(Number(rm.dataset.sremove), 1); return draw(); }
+      const pf = t.closest('[data-pref]');
+      if (pf) { const [k, v] = pf.dataset.pref.split('|'); prefs[k] = k === 'use24h' ? v === '1' : Number(v); return draw(); }
+      const b = t.closest('[data-s]');
+      if (!b) return;
+      const a = b.dataset.s;
+      if (a === 'next') { step++; draw(); }
+      else if (a === 'back') { step--; draw(); }
+      else if (a === 'sample') {
+        Store.loadSample(); ui.listId = S.lists[0] && S.lists[0].id;
+        close(); toast('Sample data loaded. Set up your own family any time from the banner.');
+      } else if (a === 'finish') {
+        S.members.push(...people);
+        Object.assign(S.settings, prefs, { setupDone: true, sample: false });
+        Store.save();
+        close();
+        renderClock();
+        toast("You're all set! Tap + to add your first event.");
+      }
+    });
+    draw();
+  }
+
+  function showConnecting(on) {
+    let el = $('#connecting');
+    if (on && !el) {
+      el = document.createElement('div');
+      el.id = 'connecting';
+      el.className = 'setup';
+      el.innerHTML = `<div class="setup-card center"><img src="icon.svg" class="setup-logo" alt="">
+        <h1>Connecting to Cally…</h1><p class="muted">Looking for your Cally server. If this takes a while, check that your Umbrel is on.</p>
+        <div class="spinner"></div></div>`;
+      document.body.appendChild(el);
+    } else if (!on && el) el.remove();
+  }
+
+  function onReady() {
+    showConnecting(false);
+    renderBanner();
+    if (Store.needsSetup()) openSetup();
+  }
 
   Store.onChange(async (type) => {
-    if (type === 'state') refreshFromRemote();
+    if (type === 'ready') onReady();
+    else if (type === 'unreachable') { if (!Store.isReady()) showConnecting(true); }
+    else if (type === 'app-updated') { reloadPending = true; maybeReload(); }
+    else if (type === 'state') {
+      if ($('#setup') && !Store.needsSetup() && !Store.isSample()) { $('#setup').remove(); }
+      refreshFromRemote();
+    }
     else if (type === 'online' || type === 'offline') $('#conn').classList.toggle('hidden', type === 'online');
     else if (type === 'photos' && !frame.classList.contains('hidden')) {
       const photos = await Photos.all();
@@ -1022,9 +1337,18 @@
     }
   });
 
+  Recipes.init({
+    S, Store, D, $, $$, esc, cap, toast, openModal, closeModal, confirmBox, render, goTab,
+    setMeal, addToGroceries, groceryListName, openGroceryPicker, afterOverlay,
+    shrinkImage: (f, max) => Photos.shrink(f, max),
+  });
+
   renderClock();
   renderFilter();
   render();
   resetIdle();
   Store.connect();
+  try {
+    if (sessionStorage.getItem('cally.updated')) { sessionStorage.removeItem('cally.updated'); setTimeout(() => toast('Cally was updated ✨'), 600); }
+  } catch { /* ignore */ }
 })();
