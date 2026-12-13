@@ -189,8 +189,11 @@ async function check(manual = false) {
     status.lastError = null;
     etag = r.headers.get('etag');
   } catch (e) {
-    status.lastError = e.message;
-    log('check failed:', e.message);
+    const code = e.cause && e.cause.code;
+    status.lastError = e.message === 'fetch failed' || e.name === 'TimeoutError'
+      ? `Couldn't reach GitHub${code ? ` (${code})` : ''}. Is the Umbrel online?`
+      : e.message;
+    log('check failed:', status.lastError);
   } finally {
     checking = false;
     writeStatus();
