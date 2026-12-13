@@ -61,8 +61,10 @@ The Umbrel app runs `ghcr.io/viberific/cally:latest`, which GitHub Actions build
 The package is public, so Umbrel pulls it without credentials. If an install ever fails with
 "pull access denied", check GitHub → **Packages → cally → Package settings → visibility**.
 
-To get an update onto your Umbrel after pushing changes, wait for the Actions build to finish,
-then in umbrelOS restart Cally (or reinstall it; your data folder is kept).
+**Shipping an update:** push your changes, wait for the Actions build to finish, then bump
+`version:` in `viberific-cally/umbrel-app.yml` (e.g. `"1.0.1"`) and push that too. Umbrel will offer
+the update in the App Store, which pulls the new image and keeps your data.
+(Don't uninstall/reinstall to update: uninstalling an Umbrel app deletes its data.)
 
 ## 2. Set up the Raspberry Pi wall display
 
