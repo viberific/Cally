@@ -54,31 +54,118 @@
     ];
     return {
       members, events, chores, choreDone: {}, meals, lists,
-      settings: { weekStart: 0, use24h: false, idleMinutes: 10, filter: [], view: 'week', photoSeconds: 12, nightDim: true },
+      settings: { ...DEFAULT_SETTINGS },
     };
+  }
+
+  /* Defaults for any keys missing from saved/remote data (forward compatibility). */
+  const DEFAULT_SETTINGS = { weekStart: 0, use24h: false, photoSeconds: 12, nightDim: true };
+  function fill(s) {
+    for (const k of ['members', 'events', 'chores', 'lists']) if (!Array.isArray(s[k])) s[k] = [];
+    for (const k of ['choreDone', 'meals']) if (!s[k] || typeof s[k] !== 'object') s[k] = {};
+    s.settings = { ...DEFAULT_SETTINGS, ...(s.settings || {}) };
+    return s;
   }
 
   function load() {
     try {
       const raw = localStorage.getItem(KEY);
-      if (raw) {
-        const s = JSON.parse(raw);
-        const d = seed();
-        // fill missing top-level keys for forward compatibility
-        for (const k of Object.keys(d)) if (s[k] === undefined) s[k] = d[k];
-        s.settings = { ...d.settings, ...s.settings };
-        return s;
-      }
-    } catch (e) { console.warn('Could not load saved data', e); }
+      if (raw) return fill(JSON.parse(raw));
+    } catch (e) { console.warn('Could not load cached data', e); }
     return seed();
   }
 
   const state = load();
 
-  function save() {
-    try { localStorage.setItem(KEY, JSON.stringify(state)); }
-    catch (e) { console.warn('Could not save', e); }
+  /* Per-screen preferences: not shared between devices. */
+  const LOCAL_KEY = 'cally.device';
+  const local = (() => {
+    const d = { filter: [], view: 'week', idleMinutes: 10 };
+    try { return { ...d, ...JSON.parse(localStorage.getItem(LOCAL_KEY) || '{}') }; } catch { return d; }
+  })();
+  function saveLocal() {
+    try { localStorage.setItem(LOCAL_KEY, JSON.stringify(local)); } catch (e) { /* ignore */ }
   }
+
+  function cache() {
+    try { localStorage.setItem(KEY, JSON.stringify(state)); }
+    catch (e) { console.warn('Could not cache', e); }
+  }
+
+  /* ---------- server sync ----------
+     The server holds the shared copy. Every change is cached locally and pushed
+     (debounced). Other screens are told about changes over Server-Sent Events
+     and pull the new copy. If two screens edit at the same moment, the last save wins. */
+  const clientId = uid();
+  const listeners = [];
+  let version = 0, dirty = false, pushTimer = null, online = null;
+
+  function emit(type) { listeners.forEach((cb) => { try { cb(type); } catch (e) { console.error(e); } }); }
+  function setOnline(v) { if (v !== online) { online = v; emit(v ? 'online' : 'offline'); } }
+
+  function save() {
+    cache();
+    dirty = true;
+    clearTimeout(pushTimer);
+    pushTimer = setTimeout(push, 300);
+  }
+
+  async function push() {
+    pushTimer = null;
+    try {
+      const r = await fetch('api/state', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ data: state, clientId }),
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      version = (await r.json()).version;
+      dirty = false;
+      setOnline(true);
+    } catch (e) {
+      setOnline(false);
+      pushTimer = setTimeout(push, 5000); // keep retrying until the server is back
+    }
+  }
+
+  function applyRemote(data) {
+    for (const k of Object.keys(state)) delete state[k];
+    Object.assign(state, fill(data));
+    cache();
+    emit('state');
+  }
+
+  async function pull() {
+    try {
+      const r = await fetch('api/state', { cache: 'no-store' });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const j = await r.json();
+      setOnline(true);
+      if (j.data == null) { dirty = true; return push(); } // brand-new server: upload what we have
+      if (dirty) return; // our unsent edits win; push() will send them
+      version = j.version;
+      applyRemote(j.data);
+    } catch (e) {
+      setOnline(false);
+    }
+  }
+
+  function connect() {
+    if (!('EventSource' in window)) { setInterval(pull, 15000); return pull(); }
+    const es = new EventSource('api/events');
+    es.addEventListener('hello', (e) => {
+      setOnline(true);
+      if (dirty) { if (!pushTimer) push(); return; }
+      if (JSON.parse(e.data).version !== version || !version) pull();
+    });
+    es.addEventListener('state', (e) => {
+      const d = JSON.parse(e.data);
+      if (d.by !== clientId && d.version > version) pull();
+    });
+    es.addEventListener('photos', () => emit('photos'));
+    es.onerror = () => setOnline(false); // EventSource reconnects by itself
+  }
+
+  function onChange(cb) { listeners.push(cb); }
 
   /* Does an event occur on a given date key? */
   function occursOn(ev, key) {
@@ -105,7 +192,7 @@
   }
 
   function visible(ev) {
-    const f = state.settings.filter;
+    const f = local.filter;
     if (!f || !f.length) return true;
     if (!ev.memberIds || !ev.memberIds.length) return true;
     return ev.memberIds.some((id) => f.includes(id));
@@ -164,7 +251,7 @@
   }
 
   window.Store = {
-    state, save, uid, PALETTE, occursOn, eventsOn, member, eventColor,
+    state, local, save, saveLocal, connect, onChange, isOnline: () => online, uid, PALETTE, occursOn, eventsOn, member, eventColor,
     choresFor, isDone, toggleDone, starsEarned, reset, replace,
   };
 })();

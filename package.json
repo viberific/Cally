@@ -1,0 +1,14 @@
+{
+  "name": "cally",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Touch-first family wall calendar, self-hosted",
+  "license": "MIT",
+  "main": "server/server.js",
+  "scripts": {
+    "start": "node server/server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

@@ -1,6 +1,7 @@
 /* Cally – a touch-first family wall calendar. */
 (function () {
   const S = Store.state;
+  const L = Store.local; // per-screen preferences
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -49,7 +50,7 @@
   }
 
   function renderFilter() {
-    const f = S.settings.filter || [];
+    const f = L.filter || [];
     const all = !f.length;
     $('#member-filter').innerHTML =
       `<button class="chip ${all ? 'on' : ''}" data-filter="all">Everyone</button>` +
@@ -63,11 +64,11 @@
     const b = e.target.closest('[data-filter]');
     if (!b) return;
     const id = b.dataset.filter;
-    let f = S.settings.filter || [];
+    let f = L.filter || [];
     if (id === 'all') f = [];
     else f = f.includes(id) ? f.filter((x) => x !== id) : [...f, id];
-    S.settings.filter = f;
-    Store.save();
+    L.filter = f;
+    Store.saveLocal();
     renderFilter();
     render();
   });
@@ -94,7 +95,7 @@
   const VIEWS = [['day', 'Day'], ['week', 'Week'], ['month', 'Month'], ['schedule', 'Schedule']];
 
   function calTitle() {
-    const c = ui.cursor, v = S.settings.view;
+    const c = ui.cursor, v = L.view;
     if (v === 'month') return `${D.MONTHS[c.getMonth()]} <span class="muted">${c.getFullYear()}</span>`;
     if (v === 'day') return `${D.DAYS[c.getDay()]}, ${D.MONTHS[c.getMonth()].slice(0, 3)} ${c.getDate()}`;
     if (v === 'schedule') return `Upcoming <span class="muted">from ${D.MONTHS[c.getMonth()].slice(0, 3)} ${c.getDate()}</span>`;
@@ -106,7 +107,7 @@
   }
 
   function step(dir) {
-    const v = S.settings.view;
+    const v = L.view;
     if (v === 'month') ui.cursor = D.addMonths(ui.cursor, dir);
     else if (v === 'day') ui.cursor = D.addDays(ui.cursor, dir);
     else if (v === 'schedule') ui.cursor = D.addDays(ui.cursor, dir * 14);
@@ -115,7 +116,7 @@
   }
 
   function renderCalendar() {
-    const v = S.settings.view;
+    const v = L.view;
     main.innerHTML = `
       <div class="toolbar">
         <div class="nav-group">
@@ -485,13 +486,13 @@
       if (a === 'clear-done') { const l = curList(); l.items = l.items.filter((i) => !i.done); Store.save(); return renderLists(); }
     }
     const view = t.closest('[data-view]');
-    if (view) { S.settings.view = view.dataset.view; Store.save(); return renderCalendar(); }
+    if (view) { L.view = view.dataset.view; Store.saveLocal(); return renderCalendar(); }
 
     const evEl = t.closest('[data-event]');
     if (evEl) return openEventModal(S.events.find((x) => x.id === evEl.dataset.event), evEl.dataset.date);
 
     const go = t.closest('[data-goto]');
-    if (go) { ui.cursor = D.parse(go.dataset.goto); S.settings.view = 'day'; Store.save(); return renderCalendar(); }
+    if (go) { ui.cursor = D.parse(go.dataset.goto); L.view = 'day'; Store.saveLocal(); return renderCalendar(); }
 
     const editChore = t.closest('[data-edit-chore]');
     if (editChore) return openChoreModal(S.chores.find((c) => c.id === editChore.dataset.editChore));
@@ -551,7 +552,7 @@
 
   /* FAB is context-sensitive */
   $('#fab').addEventListener('click', () => {
-    if (ui.tab === 'calendar') openEventModal(null, D.key(S.settings.view === 'day' ? ui.cursor : (D.key(ui.cursor) < D.todayKey() ? ui.cursor : D.today())));
+    if (ui.tab === 'calendar') openEventModal(null, D.key(L.view === 'day' ? ui.cursor : (D.key(ui.cursor) < D.todayKey() ? ui.cursor : D.today())));
     else if (ui.tab === 'chores') openChoreModal(null);
     else if (ui.tab === 'meals') openMealModal(D.todayKey(), 'dinner');
     else if (ui.tab === 'lists') { if (curList()) $('#new-item').focus(); else openTextPrompt('New list', '', 'List name', (name) => { const l = { id: Store.uid(), name, items: [] }; S.lists.push(l); ui.listId = l.id; Store.save(); renderLists(); }); }
@@ -561,7 +562,9 @@
      MODALS
      ===================================================== */
   const root = $('#modal-root'), modal = $('#modal');
+  let closeTimer = null;
   function openModal(html, onMount) {
+    clearTimeout(closeTimer);
     modal.innerHTML = html;
     root.classList.remove('hidden');
     requestAnimationFrame(() => root.classList.add('show'));
@@ -569,7 +572,7 @@
   }
   function closeModal() {
     root.classList.remove('show');
-    setTimeout(() => { root.classList.add('hidden'); modal.innerHTML = ''; }, 180);
+    closeTimer = setTimeout(() => { root.classList.add('hidden'); modal.innerHTML = ''; }, 180);
   }
   $('.modal-backdrop').addEventListener('click', closeModal);
   modal.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) closeModal(); });
@@ -599,7 +602,7 @@
     const isNew = !ev;
     const start = time || (() => { const n = new Date(); return `${D.pad((n.getHours() + 1) % 24)}:00`; })();
     const endDefault = (() => { const m = D.minutes(start) + 60; return `${D.pad(Math.floor(m / 60) % 24)}:${D.pad(m % 60)}`; })();
-    const e = ev || { title: '', date: dateKey, endDate: dateKey, allDay: false, startTime: start, endTime: endDefault, memberIds: S.settings.filter.length === 1 ? [...S.settings.filter] : [], repeat: 'none', notes: '' };
+    const e = ev || { title: '', date: dateKey, endDate: dateKey, allDay: false, startTime: start, endTime: endDefault, memberIds: L.filter.length === 1 ? [...L.filter] : [], repeat: 'none', notes: '' };
     const repeating = ev && ev.repeat && ev.repeat !== 'none';
     openModal(`
       <form class="sheet" id="event-form">
@@ -772,7 +775,7 @@
   /* --- Settings --- */
   async function openSettings() {
     const photos = await Photos.all();
-    const urls = photos.map((p) => ({ id: p.id, url: URL.createObjectURL(p.blob) }));
+    const urls = photos;
     const st = S.settings;
     openModal(`
       <div class="sheet wide" id="settings">
@@ -801,8 +804,8 @@
           <label class="field">Clock
             <select id="s-24"><option value="0" ${!st.use24h ? 'selected' : ''}>12-hour</option><option value="1" ${st.use24h ? 'selected' : ''}>24-hour</option></select>
           </label>
-          <label class="field">Photo frame after idle
-            <select id="s-idle">${[[0, 'Never'], [1, '1 minute'], [5, '5 minutes'], [10, '10 minutes'], [30, '30 minutes']].map(([v, l]) => `<option value="${v}" ${st.idleMinutes === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+          <label class="field">Photo frame after idle <span class="muted">(this screen)</span>
+            <select id="s-idle">${[[0, 'Never'], [1, '1 minute'], [5, '5 minutes'], [10, '10 minutes'], [30, '30 minutes']].map(([v, l]) => `<option value="${v}" ${L.idleMinutes === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
           </label>
           <label class="field">Change photo every
             <select id="s-photo">${[[6, '6 seconds'], [12, '12 seconds'], [30, '30 seconds'], [60, '1 minute']].map(([v, l]) => `<option value="${v}" ${st.photoSeconds === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
@@ -818,7 +821,7 @@
         ${urls.length ? '<button class="pill danger" id="clear-photos">Remove all photos</button>' : ''}
 
         <h3>Data</h3>
-        <p class="muted">Everything is stored on this device only.</p>
+        <p class="muted">Everything is stored on your Cally server and shared by every screen. Backups are a plain JSON file.</p>
         <div class="nav-group wrap">
           <button class="pill" id="export">Export backup</button>
           <label class="pill">Import backup<input type="file" id="import" accept="application/json" hidden></label>
@@ -826,7 +829,7 @@
         </div>
       </div>`, (el) => {
       const rerender = () => { renderFilter(); render(); };
-      const reopen = () => { urls.forEach((u) => URL.revokeObjectURL(u.url)); openSettings(); };
+      const reopen = () => { if (!root.classList.contains('hidden')) openSettings(); };
 
       $$('[data-mname]', el).forEach((inp) => inp.addEventListener('change', () => {
         const m = Store.member(inp.dataset.mname); m.name = inp.value.trim() || m.name; Store.save(); rerender(); reopen();
@@ -840,8 +843,8 @@
           S.members.splice(S.members.indexOf(m), 1);
           S.chores = S.chores.filter((c) => c.memberId !== m.id); Store.state.chores = S.chores;
           S.events.forEach((ev) => { ev.memberIds = (ev.memberIds || []).filter((id) => id !== m.id); });
-          S.settings.filter = S.settings.filter.filter((id) => id !== m.id);
-          Store.save(); rerender(); reopen();
+          L.filter = L.filter.filter((id) => id !== m.id);
+          Store.saveLocal(); Store.save(); rerender(); reopen();
         });
       }));
       $('#add-member', el).addEventListener('click', () => {
@@ -856,7 +859,7 @@
       const bind = (id, fn) => $(id, el).addEventListener('change', (e) => { fn(e.target); Store.save(); rerender(); resetIdle(); });
       bind('#s-week', (t) => { st.weekStart = Number(t.value); });
       bind('#s-24', (t) => { st.use24h = t.value === '1'; renderClock(); });
-      bind('#s-idle', (t) => { st.idleMinutes = Number(t.value); });
+      bind('#s-idle', (t) => { L.idleMinutes = Number(t.value); Store.saveLocal(); });
       bind('#s-photo', (t) => { st.photoSeconds = Number(t.value); });
       bind('#s-dim', (t) => { st.nightDim = t.checked; });
 
@@ -881,6 +884,7 @@
       $('#import', el).addEventListener('change', async (e) => {
         try {
           const data = JSON.parse(await e.target.files[0].text());
+          if (data && data.data && data.version !== undefined) Object.assign(data, data.data); // server state.json
           if (!Array.isArray(data.events) || !Array.isArray(data.members)) throw new Error('bad file');
           Store.replace(data); closeModal(); rerender(); toast('Backup restored');
         } catch (err) { toast('That file is not a Cally backup'); }
@@ -939,7 +943,7 @@
   async function startFrame() {
     if (!frame.classList.contains('hidden')) return;
     const photos = await Photos.all();
-    frameUrls = photos.sort(() => Math.random() - 0.5).map((p) => URL.createObjectURL(p.blob));
+    frameUrls = photos.sort(() => Math.random() - 0.5).map((p) => p.url);
     frameIdx = 0;
     updateFrameText();
     frame.classList.remove('hidden');
@@ -952,7 +956,6 @@
     clearInterval(frameTimer);
     frame.classList.add('hidden');
     $$('.frame-photo').forEach((l) => { l.classList.remove('on'); l.style.backgroundImage = ''; });
-    frameUrls.forEach((u) => URL.revokeObjectURL(u));
     frameUrls = [];
     resetIdle();
   }
@@ -963,10 +966,10 @@
   let idleTimer = null;
   function resetIdle() {
     clearTimeout(idleTimer);
-    if (!S.settings.idleMinutes) return;
+    if (!L.idleMinutes) return;
     idleTimer = setTimeout(() => {
       if (root.classList.contains('hidden')) startFrame(); else resetIdle();
-    }, S.settings.idleMinutes * 60000);
+    }, L.idleMinutes * 60000);
   }
   ['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach((ev) => document.addEventListener(ev, () => {
     if (frame.classList.contains('hidden')) resetIdle();
@@ -994,8 +997,34 @@
   // Re-render periodically so "past" styling and the photo frame's next-up stay fresh.
   setInterval(() => { if (root.classList.contains('hidden') && ui.tab === 'calendar') renderCalendar(); }, 5 * 60000);
 
+  /* =====================================================
+     Live sync with the server
+     ===================================================== */
+  let pendingRemote = false;
+  function refreshFromRemote() {
+    // Don't yank a form out from under someone mid-edit; apply when the sheet closes.
+    if (!root.classList.contains('hidden')) { pendingRemote = true; return; }
+    pendingRemote = false;
+    L.filter = L.filter.filter((id) => Store.member(id));
+    renderClock();
+    renderFilter();
+    render();
+  }
+  new MutationObserver(() => { if (pendingRemote && root.classList.contains('hidden')) refreshFromRemote(); })
+    .observe(root, { attributes: true, attributeFilter: ['class'] });
+
+  Store.onChange(async (type) => {
+    if (type === 'state') refreshFromRemote();
+    else if (type === 'online' || type === 'offline') $('#conn').classList.toggle('hidden', type === 'online');
+    else if (type === 'photos' && !frame.classList.contains('hidden')) {
+      const photos = await Photos.all();
+      frameUrls = photos.sort(() => Math.random() - 0.5).map((p) => p.url);
+    }
+  });
+
   renderClock();
   renderFilter();
   render();
   resetIdle();
+  Store.connect();
 })();
