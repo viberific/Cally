@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Turn a Raspberry Pi (Raspberry Pi OS with desktop) into a Cally wall display.
 #
-#   curl -fsSL https://raw.githubusercontent.com/viberific/cally/HEAD/pi/setup-kiosk.sh | bash -s -- http://umbrel.local:3838
+#   curl -fsSL https://raw.githubusercontent.com/viberific/Cally/HEAD/pi/setup-kiosk.sh | bash -s -- http://umbrel.local:3838
 #
 # or copy this file to the Pi and run:  bash setup-kiosk.sh http://umbrel.local:3838
 #

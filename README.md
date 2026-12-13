@@ -58,16 +58,18 @@ The Umbrel app runs `ghcr.io/viberific/cally:latest`, which GitHub Actions build
 `amd64` (Umbrel Home, x86 PCs) and `arm64` (Umbrel on a Raspberry Pi) on every push
 (`.github/workflows/docker.yml`).
 
-**One-time step:** after the first build, check the package is public:
-GitHub → your profile → **Packages → cally → Package settings → Change visibility → Public**.
-Umbrel can't pull it otherwise.
+The package is public, so Umbrel pulls it without credentials. If an install ever fails with
+"pull access denied", check GitHub → **Packages → cally → Package settings → visibility**.
+
+To get an update onto your Umbrel after pushing changes, wait for the Actions build to finish,
+then in umbrelOS restart Cally (or reinstall it; your data folder is kept).
 
 ## 2. Set up the Raspberry Pi wall display
 
 Use Raspberry Pi OS **with desktop** (Bookworm or newer). On the Pi, as your normal user:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/viberific/cally/HEAD/pi/setup-kiosk.sh \
+curl -fsSL https://raw.githubusercontent.com/viberific/Cally/HEAD/pi/setup-kiosk.sh \
   | bash -s -- http://umbrel.local:3838
 sudo reboot
 ```
